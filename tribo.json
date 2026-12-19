@@ -3,7 +3,7 @@
   "uuid": "01fc47e3-75f7-47a8-9cae-11431b05cc25",
   "id": "tribo-os--01fc47e375f747a89cae11431b05cc25",
   "nome": "NVIDIA SMI",
-  "versao": "0.1.0",
+  "versao": "0.1.1",
   "categoria": "Drivers",
   "descricao": "Acompanha o uso da GPU NVIDIA e os processos reportados pelo nvidia-smi no FreeBSD.",
   "licenca": "BSD-2-Clause",

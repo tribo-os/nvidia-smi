@@ -15,6 +15,7 @@ let inFlight = false;
 let target;
 let capabilities;
 let lastError;
+let systemSnapshot = false;
 
 function element(tag, text) {
   const node = document.createElement(tag);
@@ -41,6 +42,15 @@ function record(message) {
 
 const fmt = value => !value || /^(?:\[.*\]|N\/A|Not Supported)$/i.test(value) ? '—' : value;
 const types = {C: 'Computação', G: 'Gráficos', 'C+G': 'Computação e gráficos', O: 'Outros', M: 'MPS'};
+const sources = {driver: 'Driver NVIDIA', device: 'Dispositivo aberto', xorg: 'Sessão gráfica'};
+const percentage = new Intl.NumberFormat('pt-BR', {style: 'percent', maximumFractionDigits: 1});
+
+function vramRatio(gpu) {
+  const amount = value => Number(value?.match(/^(\d+(?:\.\d+)?)\s+MiB$/i)?.[1]);
+  const used = amount(gpu.memory_used);
+  const total = amount(gpu.memory_total);
+  return Number.isFinite(used) && total > 0 && used <= total ? used / total : null;
+}
 
 function renderGpu(gpu) {
   const article = element('article');
@@ -49,9 +59,11 @@ function renderGpu(gpu) {
   header.className = 'gpu-title';
   header.append(element('h3', gpu.name || 'GPU NVIDIA'), element('small', gpu.bus || ''));
   const values = element('dl');
+  const memory = vramRatio(gpu);
   for (const [label, value] of [
-    ['Utilização', fmt(gpu.utilization)],
-    ['VRAM', fmt(gpu.memory_used) + ' / ' + fmt(gpu.memory_total)],
+    ['Atividade da GPU', fmt(gpu.utilization)],
+    ['VRAM ocupada', fmt(gpu.memory_used) + ' / ' + fmt(gpu.memory_total) +
+      (memory === null ? '' : ' · ' + percentage.format(memory))],
     ['Temperatura', fmt(gpu.temperature)],
     ['Potência', fmt(gpu.power)],
     ['Ventoinha', fmt(gpu.fan)],
@@ -59,11 +71,11 @@ function renderGpu(gpu) {
     const field = element('div');
     const data = element('dd', value);
     field.append(element('dt', label), data);
-    if (label === 'Utilização' && value !== '—') {
+    if (label === 'Atividade da GPU' && value !== '—') {
       const progress = element('progress');
       progress.max = 100;
       progress.value = Number.parseFloat(value);
-      progress.setAttribute('aria-label', 'Utilização de ' + (gpu.name || 'GPU NVIDIA'));
+      progress.setAttribute('aria-label', 'Atividade de ' + (gpu.name || 'GPU NVIDIA'));
       data.append(progress);
     }
     values.append(field);
@@ -73,7 +85,7 @@ function renderGpu(gpu) {
 }
 
 function canStop(process) {
-  return capabilities?.control && process.identity && !process.protected &&
+  return capabilities?.control && process.source === 'driver' && process.identity && !process.protected &&
     (process.uid === capabilities.uid || capabilities.administrator);
 }
 
@@ -87,6 +99,7 @@ function confirm(process) {
 function render(snapshot) {
   $('#driver').textContent = snapshot.driver ? 'Driver ' + snapshot.driver : 'Versão do driver indisponível';
   $('#devices').replaceChildren(...snapshot.gpus.map(renderGpu));
+  $('#process-source').textContent = 'A atividade é da placa inteira. Um dispositivo aberto identifica o processo, sem medir sua contribuição para a porcentagem.';
   $('#control-status').textContent = capabilities?.control
     ? 'Processos de outra conta exigem autorização de administrador.'
     : 'Acompanhamento disponível. O controle de processos requer o serviço local do Tribo OS.';
@@ -95,8 +108,10 @@ function render(snapshot) {
   table.replaceChildren(...snapshot.processes.map(process => {
     const row = element('tr');
     const usage = process.kind.map(kind => types[kind] || kind).join(', ');
-    for (const field of [process.pid, process.name || 'Não identificado', process.owner || '—',
-      [...new Set(process.gpu)].join(', '), usage || '—', process.memory.join(' + ') || '—']) {
+    const name = process.desktop_app && process.name !== process.desktop_app
+      ? process.desktop_app + ' · ' + process.name : process.name;
+    for (const field of [process.pid, name || 'Não identificado', process.owner || '—',
+      [...new Set(process.gpu)].join(', '), sources[process.source] || '—', usage || '—', process.memory.join(' + ') || '—']) {
       row.append(element('td', field));
     }
     const action = element('td');
@@ -108,7 +123,7 @@ function render(snapshot) {
       button.addEventListener('click', () => confirm(process));
       action.append(button);
     } else {
-      action.textContent = process.protected ? 'Protegido' : '—';
+      action.textContent = process.protected ? 'Protegido' : process.source === 'device' ? 'Somente leitura' : '—';
     }
     row.append(action);
     return row;
@@ -116,14 +131,25 @@ function render(snapshot) {
   if (focusedPid) table.querySelector(`[data-pid="${CSS.escape(focusedPid)}"]`)?.focus({preventScroll: true});
   const empty = $('#empty');
   empty.hidden = snapshot.processes.length > 0;
-  empty.textContent = snapshot.processes_reported ? 'Nenhum processo reportado agora.' : 'O driver não informou a lista de processos.';
+  empty.textContent = systemSnapshot ? 'Nenhum PID identificado nesta leitura.'
+    : 'Nenhum PID foi informado pelo driver ou pôde ser lido com as permissões do monitor.';
 }
 
 async function refresh() {
   if (inFlight || paused || document.hidden) return;
   inFlight = true;
   try {
-    const snapshot = await read(api);
+    let snapshot;
+    systemSnapshot = false;
+    if (capabilities?.control) {
+      try {
+        snapshot = await read('/api/nvidia-smi/telemetria');
+        systemSnapshot = true;
+      } catch {
+        // The app still provides passive telemetry on editions without this service.
+      }
+    }
+    snapshot ??= await read(api);
     if (paused || document.hidden) return;
     render(snapshot);
     status.textContent = snapshot.gpus.length
@@ -131,7 +157,7 @@ async function refresh() {
       : 'Nenhuma GPU NVIDIA foi reportada.';
     lastError = '';
     const gpuStatus = snapshot.gpus.map(gpu => `${gpu.name || 'NVIDIA'} · uso ${fmt(gpu.utilization)} · VRAM ${fmt(gpu.memory_used)} · ${fmt(gpu.temperature)}`);
-    record([...gpuStatus, `${snapshot.processes.length} processo(s) reportado(s)`].join(' | '));
+    record([...gpuStatus, `${snapshot.processes.length} PID(s) identificado(s)`].join(' | '));
   } catch (error) {
     status.textContent = 'Telemetria indisponível. ' + error.message;
     $('#processes').replaceChildren();
