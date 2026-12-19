@@ -89,16 +89,21 @@ def driver_snapshot():
 def gpu_processes(root):
     rows = {}
     for device in root.findall('gpu'):
+        gpu_name = device.findtext('product_name') or device.get('id') or 'NVIDIA'
+        gpu_bus = device.findtext('pci/pci_bus_id')
+        total = device.findtext('fb_memory_usage/total')
         for process in device.findall('processes/process_info'):
             pid = process.findtext('pid', '').strip()
             if not pid.isdecimal() or len(pid) > 10:
                 continue
-            info = rows.setdefault(int(pid), {'pid': int(pid), 'gpu': [], 'kind': set(), 'memory': [], 'source': 'driver'})
-            info['gpu'].append(device.findtext('product_name') or device.get('id') or 'NVIDIA')
+            info = rows.setdefault(int(pid), {'pid': int(pid), 'gpu': [], 'kind': set(),
+                                              'memory': [], 'vram': [], 'source': 'driver'})
+            info['gpu'].append(gpu_name)
             info['kind'].add(process.findtext('type', '').strip())
-            memory = process.findtext('used_memory')
-            if memory and memory not in ('N/A', '[N/A]', '[Not Supported]'):
-                info['memory'].append(memory.strip())
+            memory = process.findtext('used_memory', '').strip()
+            if memory and memory not in ('N/A', '[N/A]', 'Not Supported', '[Not Supported]'):
+                info['memory'].append(memory)
+                info['vram'].append({'gpu': gpu_name, 'bus': gpu_bus, 'used': memory, 'total': total})
     return rows
 
 

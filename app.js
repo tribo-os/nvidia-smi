@@ -9,13 +9,13 @@ const dialog = $('#confirm');
 const frame = $('#control');
 const log = $('#log');
 const lines = [];
+let deviceCards = [];
 let timer;
 let paused = false;
 let inFlight = false;
 let target;
 let capabilities;
 let lastError;
-let systemSnapshot = false;
 
 function element(tag, text) {
   const node = document.createElement(tag);
@@ -45,49 +45,94 @@ const types = {C: 'Computação', G: 'Gráficos', 'C+G': 'Computação e gráfic
 const sources = {driver: 'Driver NVIDIA', device: 'Dispositivo aberto', xorg: 'Sessão gráfica'};
 const percentage = new Intl.NumberFormat('pt-BR', {style: 'percent', maximumFractionDigits: 1});
 
-function vramRatio(gpu) {
-  const amount = value => Number(value?.match(/^(\d+(?:\.\d+)?)\s+MiB$/i)?.[1]);
-  const used = amount(gpu.memory_used);
-  const total = amount(gpu.memory_total);
-  return Number.isFinite(used) && total > 0 && used <= total ? used / total : null;
+function vramRatio(usedValue, totalValue) {
+  const amount = value => Number(value?.trim().match(/^(\d+(?:\.\d+)?)\s+MiB$/i)?.[1]);
+  const used = amount(usedValue);
+  const total = amount(totalValue);
+  return Number.isFinite(total) && total > 0 && used <= total ? used / total : null;
 }
 
-function renderGpu(gpu) {
+function vramText(used, total, showTotal = false) {
+  const ratio = vramRatio(used, total);
+  return fmt(used) + (showTotal ? ' / ' + fmt(total) : '') +
+    (ratio === null ? '' : ' · ' + percentage.format(ratio));
+}
+
+function renderGpu(index) {
   const article = element('article');
   article.className = 'gpu';
   const header = element('div');
   header.className = 'gpu-title';
-  header.append(element('h3', gpu.name || 'GPU NVIDIA'), element('small', gpu.bus || ''));
+  const name = element('h3');
+  const bus = element('small');
+  header.append(name, bus);
   const values = element('dl');
-  const memory = vramRatio(gpu);
-  const fan = fmt(gpu.fan);
-  for (const [label, value] of [
-    ['Atividade da GPU', fmt(gpu.utilization)],
-    ['VRAM ocupada', fmt(gpu.memory_used) + ' / ' + fmt(gpu.memory_total) +
-      (memory === null ? '' : ' · ' + percentage.format(memory))],
-    ['Temperatura', fmt(gpu.temperature)],
-    ['Potência', fmt(gpu.power)],
-    ['Alvo da ventoinha', fan],
-  ]) {
+  const progress = element('progress');
+  progress.max = 1;
+  progress.setAttribute('aria-label', 'Porcentagem de VRAM ocupada');
+  const metrics = {};
+  for (const [key, label] of Object.entries({memory:'VRAM ocupada', temperature:'Temperatura', power:'Potência', fan:'Ventoinha'})) {
     const field = element('div');
-    const data = element('dd', value);
-    field.append(element('dt', label), data);
-    if (label === 'Atividade da GPU' && value !== '—') {
-      const progress = element('progress');
-      progress.max = 100;
-      progress.value = Number.parseFloat(value);
-      progress.setAttribute('aria-label', 'Atividade de ' + (gpu.name || 'GPU NVIDIA'));
-      data.append(progress);
+    const title = element('dt', label);
+    const data = element('dd');
+    const reading = element('span');
+    metrics[key] = reading;
+    data.append(reading);
+    if (key === 'memory') data.append(progress);
+    if (key === 'fan') {
+      const help = element('span');
+      help.className = 'metric-help';
+      help.tabIndex = 0;
+      help.setAttribute('aria-label', 'Sobre a leitura da ventoinha');
+      help.setAttribute('aria-describedby', 'ventoinha-ajuda-' + index);
+      const icon = element('span', '?');
+      icon.className = 'metric-help-icon';
+      icon.setAttribute('aria-hidden', 'true');
+      const tooltip = element('span', 'Velocidade solicitada pelo driver. Alguns modelos param a ventoinha em repouso.');
+      tooltip.className = 'metric-help-tooltip';
+      tooltip.id = 'ventoinha-ajuda-' + index;
+      tooltip.setAttribute('role', 'tooltip');
+      help.append(icon, tooltip);
+      title.append(help);
     }
+    field.append(title, data);
     values.append(field);
   }
   article.append(header, values);
-  if (/^0(?:[.,]0+)?\s*%$/.test(fan)) {
-    const note = element('p', 'O driver solicita 0%. Alguns modelos param a ventoinha em repouso. Este valor não mede a rotação.');
-    note.className = 'secondary fan-note';
-    article.append(note);
+  return {article, update(gpu) {
+    name.textContent = gpu.name || 'GPU NVIDIA';
+    bus.textContent = gpu.bus || '';
+    const ratio = vramRatio(gpu.memory_used, gpu.memory_total);
+    metrics.memory.textContent = vramText(gpu.memory_used, gpu.memory_total, true);
+    progress.hidden = ratio === null;
+    if (ratio !== null) progress.value = ratio;
+    for (const key of ['temperature', 'power', 'fan']) metrics[key].textContent = fmt(gpu[key]);
+  }};
+}
+
+function updateDevices(devices) {
+  if (deviceCards.length !== devices.length) {
+    deviceCards = devices.map((_, index) => renderGpu(index));
+    $('#devices').replaceChildren(...deviceCards.map(card => card.article));
   }
-  return article;
+  devices.forEach((gpu, index) => deviceCards[index].update(gpu));
+}
+
+function processMemory(process, devices) {
+  const cell = element('td');
+  const values = process.vram ?? (devices.length === 1 && process.source === 'driver'
+    ? process.memory.map(used => ({used, total: devices[0].memory_total})) : []);
+  if (values.length === 0) {
+    cell.textContent = process.memory.join(' + ') || '—';
+    return cell;
+  }
+  for (const value of values) {
+    const line = element('span', vramText(value.used, value.total));
+    line.className = 'memory-entry';
+    if (devices.length > 1) line.prepend(element('small', (value.bus || value.gpu || 'GPU') + ' · '));
+    cell.append(line);
+  }
+  return cell;
 }
 
 function canStop(process) {
@@ -104,11 +149,7 @@ function confirm(process) {
 
 function render(snapshot) {
   $('#driver').textContent = snapshot.driver ? 'Driver ' + snapshot.driver : 'Versão do driver indisponível';
-  $('#devices').replaceChildren(...snapshot.gpus.map(renderGpu));
-  $('#process-source').textContent = 'A atividade é da placa inteira. Um dispositivo aberto identifica o processo, sem medir sua contribuição para a porcentagem.';
-  $('#control-status').textContent = capabilities?.control
-    ? 'Processos de outra conta exigem autorização de administrador.'
-    : 'Acompanhamento disponível. O controle de processos requer o serviço local do Tribo OS.';
+  updateDevices(snapshot.gpus);
   const table = $('#processes');
   const focusedPid = document.activeElement?.dataset.pid;
   table.replaceChildren(...snapshot.processes.map(process => {
@@ -117,7 +158,7 @@ function render(snapshot) {
     const name = process.desktop_app && process.name !== process.desktop_app
       ? process.desktop_app + ' · ' + process.name : process.name;
     for (const field of [process.pid, name || 'Não identificado', process.owner || '—',
-      [...new Set(process.gpu)].join(', '), sources[process.source] || '—', usage || '—', process.memory.join(' + ') || '—']) {
+      [...new Set(process.gpu)].join(', '), sources[process.source] || '—', usage || '—']) {
       row.append(element('td', field));
     }
     const action = element('td');
@@ -131,14 +172,13 @@ function render(snapshot) {
     } else {
       action.textContent = process.protected ? 'Protegido' : process.source === 'device' ? 'Somente leitura' : '—';
     }
-    row.append(action);
+    row.append(processMemory(process, snapshot.gpus), action);
     return row;
   }));
   if (focusedPid) table.querySelector(`[data-pid="${CSS.escape(focusedPid)}"]`)?.focus({preventScroll: true});
   const empty = $('#empty');
   empty.hidden = snapshot.processes.length > 0;
-  empty.textContent = systemSnapshot ? 'Nenhum PID identificado nesta leitura.'
-    : 'Nenhum PID foi informado pelo driver ou pôde ser lido com as permissões do monitor.';
+  empty.textContent = 'Nenhum PID identificado.';
 }
 
 async function refresh() {
@@ -146,11 +186,9 @@ async function refresh() {
   inFlight = true;
   try {
     let snapshot;
-    systemSnapshot = false;
     if (capabilities?.control) {
       try {
         snapshot = await read('/api/nvidia-smi/telemetria');
-        systemSnapshot = true;
       } catch {
         // The app still provides passive telemetry on editions without this service.
       }
@@ -162,7 +200,7 @@ async function refresh() {
       ? 'Última leitura às ' + new Date(snapshot.sampled_at).toLocaleTimeString('pt-BR')
       : 'Nenhuma GPU NVIDIA foi reportada.';
     lastError = '';
-    const gpuStatus = snapshot.gpus.map(gpu => `${gpu.name || 'NVIDIA'} · uso ${fmt(gpu.utilization)} · VRAM ${fmt(gpu.memory_used)} · ${fmt(gpu.temperature)}`);
+    const gpuStatus = snapshot.gpus.map(gpu => `${gpu.name || 'NVIDIA'} · VRAM ${vramText(gpu.memory_used, gpu.memory_total, true)} · ${fmt(gpu.temperature)}`);
     record([...gpuStatus, `${snapshot.processes.length} PID(s) identificado(s)`].join(' | '));
   } catch (error) {
     status.textContent = 'Telemetria indisponível. ' + error.message;

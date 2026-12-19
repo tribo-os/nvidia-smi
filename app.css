@@ -20,8 +20,12 @@ table { border-collapse: collapse; width: 100%; min-width: 620px; text-align: le
 th, td { padding: 8px; border-bottom: 1px solid var(--paje-color-border,#39453e); }
 th { color: var(--paje-color-text-muted,#b1beb7); }
 td:first-child { font-family: ui-monospace,monospace; }
-#empty, #control-status, #process-source { margin: 8px 0; }
-.fan-note { margin-top: 12px; font-size: .85rem; }
+#empty { margin: 8px 0; }
+.metric-help { position: relative; display: inline-flex; margin-inline-start: 5px; vertical-align: middle; }
+.metric-help-icon { display: grid; place-items: center; width: 16px; height: 16px; border: 1px solid currentColor; border-radius: 50%; font: 700 10px/1 system-ui; }
+.metric-help-tooltip { visibility: hidden; position: absolute; z-index: 1; inset-inline-end: 0; inset-block-start: calc(100% + 5px); width: 200px; padding: 8px; color: var(--paje-color-text,#f2f5f3); background: var(--paje-color-surface,#212724); border: 1px solid var(--paje-color-border,#39453e); border-radius: 6px; font-size: .8rem; }
+.metric-help:hover .metric-help-tooltip, .metric-help:focus .metric-help-tooltip { visibility: visible; }
+.memory-entry { display: block; }
 pre { margin: 0; min-height: 86px; max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: .8rem/1.55 ui-monospace,monospace; }
 dialog { width: min(500px,calc(100vw - 22px)); padding: 10px; border: 1px solid var(--paje-color-border,#39453e); border-radius: 12px; color: inherit; background: var(--paje-color-surface,#212724); }
 dialog::backdrop { background: rgb(0 0 0 / .55); }
