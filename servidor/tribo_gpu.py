@@ -16,7 +16,7 @@ ENV = {'LANG': 'C', 'PATH': '/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin'}
 PROTECTED = {'Xorg', 'Xwayland', 'firefox', 'firefox-bin', 'saci-boot-kios',
              'saci-boot-kiosk', 'saci-xsession', 'sshd', 'init'}
 NVIDIA_DEVICE = re.compile(r'nvidia(?:[0-9]+|ctl|-modeset|-uvm(?:-tools)?)')
-OPEN_GPU = re.compile(r'^(\S+)\s+(.+?)\s+(\d+)\s+\d+\s+(?:0x[0-9a-f]+|\d+)'
+OPEN_GPU = re.compile(r'^(\S+)\s+(.+?)\s+(\d+)\s+(?:\d+|mmap)\s+(?:0x[0-9a-f]+|\d+)'
                       r'\s+\d+\s+[0-7]+\s+(?:0x[0-9a-f]+|\d+)(?:\s+[rw]+)?\s+(/dev/\S+)$', re.I)
 XORG_GPU = re.compile(r'NVIDIA\(\d+\): NVIDIA GPU .* at PCI:(\d+)(?:@(\d+))?:(\d+):(\d+)')
 
@@ -26,10 +26,12 @@ class TelemetryError(Exception):
 
 
 def process_table(pid=None):
-    args = ['/bin/ps', '-ax' if pid is None else '-p']
+    args = ['/bin/ps', '-ww', '-ax' if pid is None else '-p']
     if pid is not None:
         args.append(str(pid))
-    args.extend(('-o', 'pid=,uid=,ppid=,state=,lstart=,ucomm='))
+    # FreeBSD ps treats everything after an equals sign as one column header.
+    for field in ('pid', 'uid', 'ppid', 'state', 'lstart', 'ucomm'):
+        args.extend(('-o', f'{field}='))
     result = subprocess.run(args, capture_output=True, text=True, errors='replace', timeout=3, env=ENV)
     if result.returncode != 0:
         return {}
@@ -98,6 +100,9 @@ def gpu_processes(root):
                 continue
             info = rows.setdefault(int(pid), {'pid': int(pid), 'gpu': [], 'kind': set(),
                                               'memory': [], 'vram': [], 'source': 'driver'})
+            name = process.findtext('process_name', '').strip()
+            if name and name not in ('N/A', '[N/A]', '[Not Found]'):
+                info['name'] = name
             info['gpu'].append(gpu_name)
             info['kind'].add(process.findtext('type', '').strip())
             memory = process.findtext('used_memory', '').strip()
@@ -116,7 +121,7 @@ def device_holders(devices):
     paths = {str(path) for path in Path('/dev').glob('nvidia*') if NVIDIA_DEVICE.fullmatch(path.name)}
     if not paths:
         return {}
-    result = subprocess.run(['/usr/bin/fstat', '-n', *sorted(paths)], capture_output=True, text=True,
+    result = subprocess.run(['/usr/bin/fstat', '-mn', *sorted(paths)], capture_output=True, text=True,
                             errors='replace', timeout=3, env=ENV)
     if result.returncode != 0:
         return {}
@@ -195,5 +200,6 @@ def snapshot():
                              or node.findtext('power_readings/power_draw'))
         gpus.append(item)
     return {'driver': root.findtext('driver_version'), 'gpus': gpus, 'processes': rows,
+            'process_identity_version': 2,
             'processes_reported': any(node.find('processes') is not None and
                 not (node.findtext('processes') or '').strip() for node in devices)}

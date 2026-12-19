@@ -193,6 +193,18 @@ async function refresh() {
         // The app still provides passive telemetry on editions without this service.
       }
     }
+    if (snapshot && !snapshot.process_identity_version) {
+      try {
+        const local = await read(api);
+        const processes = new Map(local.processes.map(process => [process.pid, {...process, identity: null}]));
+        for (const process of snapshot.processes) {
+          processes.set(process.pid, {...processes.get(process.pid), ...process});
+        }
+        snapshot.processes = [...processes.values()].sort((a, b) => a.pid - b.pid);
+      } catch {
+        // Keep the system readings if the app worker is temporarily unavailable.
+      }
+    }
     snapshot ??= await read(api);
     if (paused || document.hidden) return;
     render(snapshot);
