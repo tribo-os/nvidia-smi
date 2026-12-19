@@ -60,13 +60,14 @@ function renderGpu(gpu) {
   header.append(element('h3', gpu.name || 'GPU NVIDIA'), element('small', gpu.bus || ''));
   const values = element('dl');
   const memory = vramRatio(gpu);
+  const fan = fmt(gpu.fan);
   for (const [label, value] of [
     ['Atividade da GPU', fmt(gpu.utilization)],
     ['VRAM ocupada', fmt(gpu.memory_used) + ' / ' + fmt(gpu.memory_total) +
       (memory === null ? '' : ' · ' + percentage.format(memory))],
     ['Temperatura', fmt(gpu.temperature)],
     ['Potência', fmt(gpu.power)],
-    ['Ventoinha', fmt(gpu.fan)],
+    ['Alvo da ventoinha', fan],
   ]) {
     const field = element('div');
     const data = element('dd', value);
@@ -81,6 +82,11 @@ function renderGpu(gpu) {
     values.append(field);
   }
   article.append(header, values);
+  if (/^0(?:[.,]0+)?\s*%$/.test(fan)) {
+    const note = element('p', 'O driver solicita 0%. Alguns modelos param a ventoinha em repouso. Este valor não mede a rotação.');
+    note.className = 'secondary fan-note';
+    article.append(note);
+  }
   return article;
 }
 

@@ -21,6 +21,7 @@ th, td { padding: 8px; border-bottom: 1px solid var(--paje-color-border,#39453e)
 th { color: var(--paje-color-text-muted,#b1beb7); }
 td:first-child { font-family: ui-monospace,monospace; }
 #empty, #control-status, #process-source { margin: 8px 0; }
+.fan-note { margin-top: 12px; font-size: .85rem; }
 pre { margin: 0; min-height: 86px; max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: .8rem/1.55 ui-monospace,monospace; }
 dialog { width: min(500px,calc(100vw - 22px)); padding: 10px; border: 1px solid var(--paje-color-border,#39453e); border-radius: 12px; color: inherit; background: var(--paje-color-surface,#212724); }
 dialog::backdrop { background: rgb(0 0 0 / .55); }
